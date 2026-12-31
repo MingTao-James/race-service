@@ -64,10 +64,26 @@ class RacesAdapter:
         cls: Any, id_: UUID
     ) -> IndividualSprintRace | IntervalStartRace:  # pragma: no cover
         """Get race function."""
-        _race = await cls.database.races_collection.find_one({"id": id_})
+        return await cls._get_race({"id": id_}, f"Race with id {id_} not found.")
+
+    @classmethod
+    async def get_race_by_order(
+        cls, event_id: UUID, order: int
+    ) -> IndividualSprintRace | IntervalStartRace:
+        """Get a race by its order within an event."""
+        return await cls._get_race(
+            {"event_id": event_id, "order": order},
+            f"Race with order {order} in event {event_id} not found.",
+        )
+
+    @classmethod
+    async def _get_race(
+        cls, query: dict[str, UUID | int], not_found_message: str
+    ) -> IndividualSprintRace | IntervalStartRace:
+        """Read and validate a single race document."""
+        _race = await cls.database.races_collection.find_one(query)
         if not _race:
-            msg = f"Race with id {id_} not found."
-            raise RaceNotFoundError(msg)
+            raise RaceNotFoundError(not_found_message)
 
         race: IndividualSprintRace | IntervalStartRace
         if _race["datatype"] == "interval_start":

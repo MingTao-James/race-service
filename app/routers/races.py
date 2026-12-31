@@ -1,6 +1,7 @@
 """Resource module for races resources."""
 
 import logging
+from collections.abc import Awaitable
 from http import HTTPStatus
 from typing import Annotated
 from uuid import UUID
@@ -67,14 +68,28 @@ async def get_races(
     return await RacesAdapter.get_all_races()
 
 
+@router.get("/races/by-order/{order}")
+async def get_race_by_order(
+    order: int,
+    event_id: Annotated[
+        UUID, Query(alias="eventId", description="The event the race belongs to.")
+    ],
+) -> RaceWithDetailsUnion:
+    """Get a race by order within an event, with start-entries and results expanded."""
+    return await _get_expanded_race(RacesAdapter.get_race_by_order(event_id, order))
+
+
 @router.get("/races/{race_id}")
 async def get_race_by_id(race_id: UUID) -> RaceWithDetailsUnion:
     """Get race by id, with start-entries and results expanded."""
     logger.debug(f"Got get request for race {race_id}")
+    return await _get_expanded_race(RacesAdapter.get_race_by_id(race_id))
 
+
+async def _get_expanded_race(lookup: Awaitable[RaceUnion]) -> RaceWithDetailsUnion:
+    """Expand a single race and map lookup failures to HTTP responses."""
     try:
-        race = await RacesAdapter.get_race_by_id(race_id)
-        expanded_race = await expand_race(race)
+        expanded_race = await expand_race(await lookup)
     except RaceNotFoundError as e:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(e)) from e
     except NotSupportedRaceDatatypeError as e:

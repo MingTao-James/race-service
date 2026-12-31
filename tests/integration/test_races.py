@@ -15,6 +15,7 @@ from pytest_mock import MockFixture
 from app.adapters import (
     NotSupportedRaceDatatypeError,
     RaceNotFoundError,
+    RacesAdapter,
 )
 from app.models import (
     IndividualSprintRace,
@@ -515,6 +516,80 @@ async def test_get_race_by_id_individual_sprint(
             assert type(time_event) is dict
             expected_time_event = get_time_event_by_id(id_=time_event["id"])
             assert time_event == expected_time_event.model_dump(mode="json")
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("datatype", ["interval_start", "individual_sprint"])
+async def test_get_race_by_order(
+    client: TestClient,
+    mocker: MockFixture,
+    mock_race_result: RaceResult,
+    race_interval_start: IntervalStartRace,
+    race_individual_sprint: IndividualSprintRace,
+    datatype: str,
+) -> None:
+    """Fetch one race by event and order and expand its entries and results."""
+    race = (
+        race_interval_start if datatype == "interval_start" else race_individual_sprint
+    )
+    database = mocker.patch.object(RacesAdapter, "database", create=True)
+    find_one = mocker.AsyncMock(return_value=race.model_dump())
+    database.races_collection.find_one = find_one
+    mocker.patch(
+        "app.adapters.StartEntriesAdapter.get_start_entry_by_id",
+        side_effect=get_start_entry_by_id,
+    )
+    mocker.patch(
+        "app.adapters.RaceResultsAdapter.get_race_result_by_id",
+        return_value=mock_race_result,
+    )
+    mocker.patch(
+        "app.adapters.TimeEventsAdapter.get_time_event_by_id",
+        side_effect=get_time_event_by_id,
+    )
+
+    resp = client.get(f"/races/by-order/{race.order}?eventId={race.event_id}")
+
+    assert resp.status_code == HTTPStatus.OK
+    find_one.assert_awaited_once_with({"event_id": race.event_id, "order": race.order})
+    body = resp.json()
+    assert body["id"] == str(race.id)
+    assert body["datatype"] == datatype
+    assert body["start_entries"][0]["id"] == str(race.start_entries[0])
+    assert body["results"]["Finish"]["ranking_sequence"][0]["rank"] == 1
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("document", "status"),
+    [
+        (None, HTTPStatus.NOT_FOUND),
+        ({"datatype": "unsupported"}, HTTPStatus.INTERNAL_SERVER_ERROR),
+    ],
+)
+def test_get_race_by_order_errors(
+    client: TestClient,
+    mocker: MockFixture,
+    document: dict | None,
+    status: HTTPStatus,
+) -> None:
+    """Match the error responses of a race lookup by id."""
+    database = mocker.patch.object(RacesAdapter, "database", create=True)
+    find_one = mocker.AsyncMock(return_value=document)
+    database.races_collection.find_one = find_one
+
+    event_id = uuid.uuid4()
+    resp = client.get(f"/races/by-order/7?eventId={event_id}")
+    find_one.assert_awaited_once_with({"event_id": event_id, "order": 7})
+    assert resp.status_code == status
+
+
+@pytest.mark.integration
+def test_get_race_by_order_requires_event(client: TestClient) -> None:
+    """A race order alone cannot identify a race across events."""
+    resp = client.get("/races/by-order/1")
+    assert resp.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
 
 
 @pytest.mark.integration
